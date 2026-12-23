@@ -24,6 +24,13 @@ jobs:
           node tests/engine.mjs
           node tests/adaptive.mjs
           node tests/integration.mjs
+          node tests/engine-v2.mjs
+          node tests/extra-algebra.mjs
+          node tests/extra-advanced.mjs
+          node tests/extra-psda.mjs
+          node tests/extra-geometry.mjs
+          node tests/calculator.mjs
+          node tests/scratchpad.mjs
       - uses: actions/upload-pages-artifact@v3
         with:
           path: dist

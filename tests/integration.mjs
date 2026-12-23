@@ -16,9 +16,9 @@ const context={self:{registration:{scope:'https://example.com/sat-math/'},client
  caches:{open:async()=>({addAll:async requests=>{for(const r of requests){let asset=r.url.split('?')[0];if(asset==='./')asset='./index.html';assert.ok(fs.existsSync('dist/'+asset),asset+' absent');stored.set(r.url,'cached:'+r.url)}},match:async req=>stored.get(typeof req==='string'?req:req.url)}),keys:async()=>['sat-math-v0','music-local'],delete:async k=>deleted.push(k)},
  Request:class{constructor(url){this.url=url}},Response:{error:()=>null},fetch:async()=>{throw Error('offline')}};
 vm.createContext(context);vm.runInContext(sw,context);
-let promise;handlers.install({waitUntil:p=>promise=p});await promise;assert.equal(stored.size,14);assert(skip);
+let promise;handlers.install({waitUntil:p=>promise=p});await promise;assert.equal(stored.size,24);assert(skip);
 handlers.activate({waitUntil:p=>promise=p});await promise;assert.deepEqual(deleted,['sat-math-v0']);assert(claim);
 handlers.fetch({request:{method:'GET',url:'https://example.com/sat-math/',mode:'navigate'},respondWith:p=>promise=p});assert.equal(await promise,'cached:./index.html');
-assert.ok(['app','engine','adaptive','curriculum'].every(x=>stored.has('./'+x+'.mjs?v=1-r2')));
+assert.ok(['app','engine-v2','adaptive','curriculum','scratchpad','calculator','math-render'].every(x=>stored.has('./'+x+'.mjs?v=1.1')));
 let touched=false;handlers.fetch({request:{method:'GET',url:'https://example.com/music-app/'},respondWith:()=>touched=true});assert(!touched);
 console.log('19-skill taxonomy, navigation, persistence, record integration, precache completeness and simulated offline navigation passed.');

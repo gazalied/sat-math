@@ -3,7 +3,11 @@ const VERSION=1, IDS=Array.from({length:19},(_,i)=>i+1);
 const DAY=86400000, HOUR=3600000, MIN=60000;
 const DOMAIN_SKILLS={algebra:[1,2,3,4,5],advanced:[6,7,8],psda:[9,10,11,12,13,14,15],geometry:[16,17,18,19]};
 const COVERAGE_ORDER=[1,6,9,16,2,7,10,17,3,8,11,18,4,12,19,5,13,14,15];
-const MODES=new Set(['mixed','targeted','foundation','foundational','review']);
+const MODES=new Set(['mixed','sat','targeted','foundation','foundational','review']);
+// One 20-question rotation: 7 Algebra, 7 Advanced, 3 PSDA, 3 Geometry.
+const SAT_ROTATION=['algebra','advanced','psda','algebra','advanced','geometry','algebra','advanced','psda','algebra','advanced','geometry','algebra','advanced','psda','algebra','advanced','geometry','algebra','advanced'];
+const variantKey=r=>r.id.startsWith('sat-v2-')?r.id:'v1:'+r.skillId+':'+r.difficulty+':'+r.seed;
+const templateKey=r=>r.templateId||('legacy-'+r.skillId+'-'+r.difficulty);
 const goodSkill=n=>Number.isInteger(n)&&n>=1&&n<=19;
 const goodDifficulty=n=>Number.isInteger(n)&&n>=1&&n<=3;
 const goodSeed=n=>Number.isSafeInteger(n)&&n>=0&&n<=2147483647;
@@ -14,16 +18,16 @@ const clamp=(n,a,b)=>Math.max(a,Math.min(b,n));
 const ordered=records=>records.map((r,i)=>({r,i})).sort((a,b)=>a.r.at-b.r.at||a.i-b.i).map(v=>v.r);
 
 export function newState(){
-  return {version:VERSION,records:[],flags:[],mode:'mixed',target:null,current:null,counter:0};
+  return {version:VERSION,records:[],flags:[],mode:'mixed',target:null,current:null,counter:0,satCounter:0};
 }
 
 function recordShape(r){
   if(!r||typeof r!=='object'||!goodId(r.id)||!goodSkill(r.skillId)||!goodDifficulty(r.difficulty)||!goodSeed(r.seed)||
      typeof r.correct!=='boolean'||typeof r.skipped!=='boolean'||typeof r.flagged!=='boolean'||
      !ts(r.at)||!ts(r.timeMs)||typeof r.answer!=='string'||r.answer.length>2000||
-     r.skipped&&r.correct)throw Error('Invalid practice record.');
+     r.skipped&&r.correct||r.assisted!==undefined&&typeof r.assisted!=='boolean'||r.templateId!==undefined&&!goodId(r.templateId))throw Error('Invalid practice record.');
   return {id:r.id,skillId:r.skillId,difficulty:r.difficulty,seed:r.seed,correct:r.correct,skipped:r.skipped,
-    flagged:r.flagged,timeMs:r.timeMs,at:r.at,answer:r.answer};
+    flagged:r.flagged,timeMs:r.timeMs,at:r.at,answer:r.answer,assisted:!!r.assisted,...(r.templateId?{templateId:r.templateId}:{})};
 }
 function flagShape(f){
   if(!f||typeof f!=='object'||!goodId(f.id)||!goodSkill(f.skillId)||!goodDifficulty(f.difficulty)||!goodSeed(f.seed)||!ts(f.at))
@@ -33,7 +37,7 @@ function flagShape(f){
 // Marked flags are live; the answer and its correctness never change.
 export function recordAttempt(state,record){
   const r=recordShape(record);
-  if(state.records.some(old=>old.id===r.id||old.skillId===r.skillId&&old.difficulty===r.difficulty&&old.seed===r.seed))return false;
+  if(state.records.some(old=>old.id===r.id||variantKey(old)===variantKey(r)))return false;
   r.flagged=r.flagged||state.flags.some(f=>f.id===r.id);
   state.records.push(r);
   if(r.flagged&&!state.flags.some(f=>f.id===r.id))
@@ -53,31 +57,31 @@ export function toggleFlag(state,question,now=Date.now()){
 }
 
 function evaluateSkill(skillId,rows,flags,now){
-  const history=ordered(rows),answered=history.filter(r=>!r.skipped),last=history.at(-1),lastAnswer=answered.at(-1);
+  const history=ordered(rows),answered=history.filter(r=>!r.skipped&&!r.assisted),last=history.at(-1),lastAnswer=answered.at(-1);
   const recent=answered.slice(-6),correct=answered.filter(r=>r.correct).length;
   const recentWins=recent.filter(r=>r.correct);
   const lastRecentWin=recentWins.at(-1);
   const delayedWin=lastRecentWin&&answered.some(r=>r.correct&&r.at<=lastRecentWin.at-DAY);
   // Must have repeated independent correct work, including a later (>=24h)
   // medium/hard answer. Seeing an explanation or skipping never earns mastery.
-  const mastered=recent.length>=5&&recentWins.length>=5&&last?.correct&&last.difficulty>=2&&
+  const mastered=recent.length>=5&&recentWins.length>=5&&last?.correct&&!last.assisted&&last.difficulty>=2&&
     recentWins.filter(r=>r.difficulty>=2).length>=2&&!!delayedWin;
   const level=mastered?'mastered':correct>=2?'developing':history.length?'exposed':'unseen';
   let streak=0;
-  for(let i=history.length-1;i>=0&&history[i].correct&&!history[i].skipped;i--)streak++;
+  for(let i=history.length-1;i>=0&&history[i].correct&&!history[i].skipped&&!history[i].assisted;i--)streak++;
   let difficulty=lastAnswer?.difficulty??1;
-  if(last?.skipped||lastAnswer&&!lastAnswer.correct)difficulty=Math.max(1,difficulty-1);
+  if(last?.skipped||last?.assisted||lastAnswer&&!lastAnswer.correct)difficulty=Math.max(1,difficulty-1);
   else if(last?.correct&&streak>=2&&history.at(-2)?.difficulty>=difficulty)difficulty=Math.min(3,difficulty+1);
   let nextDue=null;
   if(last){
-    const interval=!last.correct||last.skipped?0:mastered?3*DAY:streak>=3?DAY:streak===2?HOUR:15*MIN;
+    const interval=!last.correct||last.skipped||last.assisted?0:mastered?3*DAY:streak>=3?DAY:streak===2?HOUR:15*MIN;
     nextDue=last.at+interval;
   }else if(flags.length)nextDue=flags[0].at;
-  return {skillId,attempted:answered.length,correct,skipped:history.length-answered.length,
+  return {skillId,attempted:answered.length,correct,skipped:history.filter(r=>r.skipped).length,assisted:history.filter(r=>r.assisted&&!r.skipped).length,templates:new Set(answered.map(templateKey)).size,
     accuracy:answered.length?correct/answered.length:null,medianMs:med(answered.map(r=>r.timeMs)),
     level,due:nextDue!==null&&nextDue<=now,nextDue,difficulty,
     exposed:history.length>0,flagCount:flags.length,lastAt:last?.at??null,
-    lastCorrect:last?last.correct&&!last.skipped:null,streak,recentAccuracy:recent.length?recentWins.length/recent.length:null};
+    lastCorrect:last?last.correct&&!last.skipped&&!last.assisted:null,lastAssisted:!!last?.assisted,streak,recentAccuracy:recent.length?recentWins.length/recent.length:null};
 }
 export function skillStats(state,now=Date.now()){
   const grouped=IDS.map(()=>[]),flags=IDS.map(()=>[]);
@@ -87,6 +91,7 @@ export function skillStats(state,now=Date.now()){
 }
 function reasonFor(s){
   if(s.flagCount)return 'flagged questions';
+  if(s.lastAssisted)return 'independent retry after a hint';
   if(s.lastCorrect===false)return 'recent error or skip';
   if(s.due)return 'spaced retrieval due';
   if(s.level==='unseen')return 'new skill';
@@ -126,13 +131,18 @@ export function pickNext(state,{mode=state.mode??'mixed',target=state.target??nu
   const firstUnseen=unseen.find(avoid)||unseen[0];
   if(mode==='targeted'||((mode==='foundation'||mode==='foundational')&&goodSkill(target))){
     chosen=stats[target-1];reason=mode==='targeted'?'targeted practice':'foundational drill';
+  }else if(mode==='sat'){
+    const domain=SAT_ROTATION[(state.satCounter||0)%SAT_ROTATION.length];state.satCounter=((state.satCounter||0)+1)%2147483647;
+    const ids=DOMAIN_SKILLS[domain],inDomain=s=>ids.includes(s.skillId);
+    chosen=unseen.find(inDomain)||ranked.find(s=>inDomain(s)&&avoid(s))||ranked.find(inDomain)||[...stats].filter(inDomain).sort((a,b)=>(a.lastAt??0)-(b.lastAt??0))[0];
+    reason='SAT-weighted · '+domain;
   }else if(mode==='review'){
     chosen=ranked.find(avoid)||ranked[0]||firstUnseen;
     reason=chosen?reasonFor(chosen):'maintenance practice';
   }else{
     // A mistake gets one immediate fresh variant, then interleave. Every third
     // choice reserves room for an uncovered skill when there are any left.
-    if(last&&!last.correct&&!last.skipped&&recentPair!==last.skillId&&mode==='mixed'&&
+    if(last&&(!last.correct||last.assisted)&&!last.skipped&&recentPair!==last.skillId&&mode==='mixed'&&
       (!(state.counter%3===2)||!firstUnseen)){
       chosen=stats[last.skillId-1];reason='fresh variant after error';
     }else if(firstUnseen&&(!ranked.length||state.counter%3===2||!last)){
@@ -155,8 +165,9 @@ export function pickNext(state,{mode=state.mode??'mixed',target=state.target??nu
 }
 
 function rollup(records){
-  const attempted=records.filter(r=>!r.skipped),correct=attempted.filter(r=>r.correct).length;
-  return {attempted:attempted.length,correct,skipped:records.length-attempted.length,
+  const attempted=records.filter(r=>!r.skipped&&!r.assisted),correct=attempted.filter(r=>r.correct).length;
+  const assisted=records.filter(r=>r.assisted&&!r.skipped);
+  return {attempted:attempted.length,correct,skipped:records.filter(r=>r.skipped).length,assisted:assisted.length,assistedCorrect:assisted.filter(r=>r.correct).length,uniqueTemplates:new Set(attempted.map(templateKey)).size,
     accuracy:attempted.length?correct/attempted.length:null,medianMs:med(attempted.map(r=>r.timeMs))};
 }
 export function summarize(state,now=Date.now()){
@@ -176,9 +187,9 @@ function currentShape(q){
     throw Error('Invalid saved question.');
   const out={skillId:q.skillId,difficulty:q.difficulty,seed:q.seed};
   if(q.id!==undefined){if(!goodId(q.id))throw Error('Invalid saved question ID.');out.id=q.id;}
-  const text=['reason','answer','response','input','status','selected'];
-  const bool=['checked','flagged','skipped','correct','submitted','revealed'];
-  const number=['startedAt','shownAt','timeMs','elapsedMs','answeredAt','at'];
+  const text=['reason','answer','response','input','status','selected','templateId'];
+  const bool=['checked','flagged','skipped','correct','submitted','revealed','assisted'];
+  const number=['startedAt','shownAt','timeMs','elapsedMs','answeredAt','at','hintCount','engineVersion'];
   for(const k of text)if(q[k]!==undefined){if(typeof q[k]!=='string'||q[k].length>2000)throw Error('Invalid saved question field.');out[k]=q[k];}
   for(const k of bool)if(q[k]!==undefined){if(typeof q[k]!=='boolean')throw Error('Invalid saved question field.');out[k]=q[k];}
   for(const k of number)if(q[k]!==undefined){if(!ts(q[k]))throw Error('Invalid saved question timing.');out[k]=q[k];}
@@ -192,7 +203,7 @@ export function validateImport(data){
   if(d.records.length>100000||d.flags.length>100000)throw Error('Progress backup is too large.');
   const result=newState(),seen=new Set(),variants=new Set();
   for(const raw of d.records){
-    const r=recordShape(raw),v=[r.skillId,r.difficulty,r.seed].join(':');
+    const r=recordShape(raw),v=variantKey(r);
     if(seen.has(r.id)||variants.has(v))throw Error('Duplicate first-attempt record.');
     seen.add(r.id);variants.add(v);result.records.push(r);
   }
@@ -217,6 +228,7 @@ export function validateImport(data){
   if(d.counter!==undefined&&!goodSeed(d.counter))throw Error('Invalid practice counter.');
   result.current=currentShape(d.current);
   result.counter=Math.max(d.counter??0,result.current?.seed??0);
+  result.satCounter=goodSeed(d.satCounter)?d.satCounter:0;
   for(const r of result.records)result.counter=Math.max(result.counter,r.seed);
   for(const f of result.flags)result.counter=Math.max(result.counter,f.seed);
   return result;
