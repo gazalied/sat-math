@@ -6,7 +6,7 @@ assert.deepEqual(domains.map(d=>d.skills.length),[5,3,7,4]);assert.deepEqual(ski
 assert.deepEqual([...html.matchAll(/data-view="([^"]+)"/g)].map(m=>m[1]),['grind','learn','review','progress']);
 for(const id of ['content','flag','skip','submit','import-file','export-json','export-csv','copy-progress','settings-dialog'])assert.match(html,new RegExp('id="'+id+'"'));
 assert.match(css,/prefers-reduced-motion:reduce/);assert.match(css,/safe-area-inset-bottom/);assert.match(css,/slide-in-right/);
-assert.match(app,/if\(!state.current\)fresh\(\)/);assert.match(app,/recordAttempt\(state/);assert.match(app,/localStorage.setItem\(KEY/);assert.match(app,/mergeBackup\(incoming\)/);assert.match(app,/checkAnswer\(q,c.answer\)/);
+assert.match(app,/if\(!state.current\)fresh\(\)/);assert.match(app,/\$\('appbar'\).hidden=false;render\(\)/);assert.match(app,/recordAttempt\(state/);assert.match(app,/localStorage.setItem\(KEY/);assert.match(app,/mergeBackup\(incoming\)/);assert.match(app,/checkAnswer\(q,c.answer\)/);
 let s=newState();const d=pickNext(s);const q=generateQuestion(d.skillId,d.difficulty,d.seed);s.current={...d,id:q.id,startedAt:1,elapsedMs:4000,answer:'',checked:false};
 assert.equal(checkAnswer(q,q.answer),true);toggleFlag(s,q,10);recordAttempt(s,{id:q.id,skillId:q.skillId,difficulty:q.difficulty,seed:q.seed,correct:true,skipped:false,flagged:true,timeMs:4000,at:15,answer:q.answer});s.current.checked=true;s.current.correct=true;s.current.timeMs=4000;
 s=validateImport(JSON.parse(JSON.stringify({state:s})));assert.equal(summarize(s).attempted,1);assert.equal(summarize(s).accuracy,1);assert.equal(summarize(s).mastered,0);
@@ -19,6 +19,6 @@ vm.createContext(context);vm.runInContext(sw,context);
 let promise;handlers.install({waitUntil:p=>promise=p});await promise;assert.equal(stored.size,14);assert(skip);
 handlers.activate({waitUntil:p=>promise=p});await promise;assert.deepEqual(deleted,['sat-math-v0']);assert(claim);
 handlers.fetch({request:{method:'GET',url:'https://example.com/sat-math/',mode:'navigate'},respondWith:p=>promise=p});assert.equal(await promise,'cached:./index.html');
-assert.ok(['app','engine','adaptive','curriculum'].every(x=>stored.has('./'+x+'.mjs?v=1')));
+assert.ok(['app','engine','adaptive','curriculum'].every(x=>stored.has('./'+x+'.mjs?v=1-r2')));
 let touched=false;handlers.fetch({request:{method:'GET',url:'https://example.com/music-app/'},respondWith:()=>touched=true});assert(!touched);
 console.log('19-skill taxonomy, navigation, persistence, record integration, precache completeness and simulated offline navigation passed.');
